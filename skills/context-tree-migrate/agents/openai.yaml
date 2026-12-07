@@ -1,0 +1,4 @@
+interface:
+  display_name: "Context Tree Migrate"
+  short_description: "Convert a First Tree format tree to Context Tree"
+  default_prompt: "Use $context-tree-migrate to convert a First Tree format tree to the Context Tree format."
