@@ -32,6 +32,7 @@ const SKILLS = [
   "context-tree-cleanup",
   "context-tree-connect",
   "context-tree-init",
+  "context-tree-migrate",
   "context-tree-read",
   "context-tree-schedule-cleanup",
   "context-tree-write",

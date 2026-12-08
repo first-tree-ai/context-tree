@@ -2,7 +2,7 @@
 
 `@first-tree-ai/context-tree` publishes from `.github/workflows/ci.yml` using
 npm trusted publishing. npm is the single distribution channel: it delivers the
-CLI and, through `postinstall`, the six skills. Authentication is short-lived
+CLI and, through `postinstall`, the seven skills. Authentication is short-lived
 OIDC exchanged at publish time; the repository holds no npm token and no publish
 secret.
 
@@ -24,7 +24,7 @@ Both channels run behind the `test` job. A red CI run publishes nothing.
 
 `pnpm check:package` packs the real working tree, installs it into a scratch
 consumer with scripts enabled, and asserts that a local install writes no
-skills, that a global `postinstall` places all six at mode `0644` for a host
+skills, that a global `postinstall` places all seven at mode `0644` for a host
 that exists while skipping one that does not, and that the repository docs,
 internal library entry points, and per-skill launcher scripts stay out of the tarball. It
 then drives the init/sync/edit/verify/read lifecycle and skills installation and the public contracts export against the
