@@ -67,6 +67,139 @@ describe("skill installation", () => {
     expect(existsSync(join(home, ".agents"))).toBe(false);
   });
 
+  it("installs opencode skills below ~/.config/opencode/skills when the host exists", () => {
+    const home = realpathSync(workspace());
+    mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("OPENCODE_CONFIG_DIR", "");
+
+    const result = installSkills({ hosts: ["opencode"] });
+
+    expect(result.installed).toEqual([
+      { host: "opencode", path: join(home, ".config", "opencode", "skills"), skills: SKILLS },
+    ]);
+    expect(result.skipped).toEqual([]);
+    expect(existsSync(join(home, ".config", "opencode", "skills", "context-tree-read", "SKILL.md"))).toBe(true);
+  });
+
+  it("skips opencode when ~/.config/opencode is missing without creating it", () => {
+    const home = realpathSync(workspace());
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("OPENCODE_CONFIG_DIR", "");
+
+    const result = installSkills({ hosts: ["opencode"] });
+
+    expect(result.installed).toEqual([]);
+    expect(result.skipped).toEqual([
+      {
+        host: "opencode",
+        reason: `${join(home, ".config", "opencode")} does not exist; install opencode first, then run context-tree skills install.`,
+      },
+    ]);
+    expect(existsSync(join(home, ".config"))).toBe(false);
+    expect(existsSync(join(home, ".config", "opencode"))).toBe(false);
+  });
+
+  it("installs opencode skills under OPENCODE_CONFIG_DIR when it exists", () => {
+    const home = realpathSync(workspace());
+    const override = realpathSync(workspace());
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("OPENCODE_CONFIG_DIR", ` ${override} `);
+
+    const result = installSkills({ hosts: ["opencode"] });
+
+    expect(result.installed).toEqual([{ host: "opencode", path: join(override, "skills"), skills: SKILLS }]);
+    expect(result.skipped).toEqual([]);
+    expect(existsSync(join(override, "skills", "context-tree-read", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(home, ".config", "opencode"))).toBe(false);
+  });
+
+  it.each(["missing", "file", "symlink"])("skips a %s OPENCODE_CONFIG_DIR even when the default exists", (kind) => {
+    const home = realpathSync(workspace());
+    const defaultRoot = join(home, ".config", "opencode");
+    mkdirSync(defaultRoot, { recursive: true });
+    const override = join(home, "custom-opencode");
+    if (kind === "file") writeFileSync(override, "not a directory");
+    if (kind === "symlink") symlinkSync(defaultRoot, override, "dir");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("OPENCODE_CONFIG_DIR", override);
+
+    const result = installSkills({ hosts: ["opencode"] });
+
+    expect(result.installed).toEqual([]);
+    expect(result.skipped).toEqual([{ host: "opencode", reason: expect.stringContaining(override) }]);
+    if (kind === "missing") {
+      expect(result.skipped[0]?.reason).toContain("does not exist; install opencode first");
+    } else {
+      expect(result.skipped[0]?.reason).toContain("is not a real directory.");
+    }
+    expect(existsSync(join(defaultRoot, "skills"))).toBe(false);
+    expect(existsSync(join(override, "skills"))).toBe(false);
+  });
+
+  it.each(["", "   "])("falls back to ~/.dsh when DSH_HOME is %j", (dshHome) => {
+    const home = realpathSync(workspace());
+    mkdirSync(join(home, ".dsh"));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("DSH_HOME", dshHome);
+
+    const result = installSkills({ hosts: ["dsh"] });
+
+    expect(result.installed).toEqual([{ host: "dsh", path: join(home, ".dsh", "skills"), skills: SKILLS }]);
+    expect(result.skipped).toEqual([]);
+    expect(existsSync(join(home, ".dsh", "skills", "context-tree-read", "SKILL.md"))).toBe(true);
+  });
+
+  it("installs dsh skills under DSH_HOME when configured", () => {
+    const home = realpathSync(workspace());
+    mkdirSync(join(home, ".dsh"));
+    const dshHome = realpathSync(workspace());
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("DSH_HOME", ` ${dshHome} `);
+
+    const result = installSkills({ hosts: ["dsh"] });
+
+    expect(result.installed).toEqual([{ host: "dsh", path: join(dshHome, "skills"), skills: SKILLS }]);
+    expect(result.skipped).toEqual([]);
+    expect(existsSync(join(home, ".dsh", "skills"))).toBe(false);
+  });
+
+  it("skips dsh when its home config root is missing without creating it", () => {
+    const home = realpathSync(workspace());
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("DSH_HOME", "");
+
+    const result = installSkills({ hosts: ["dsh"] });
+
+    expect(result.installed).toEqual([]);
+    expect(result.skipped).toEqual([
+      {
+        host: "dsh",
+        reason: `${join(home, ".dsh")} does not exist; install dsh first, then run context-tree skills install.`,
+      },
+    ]);
+    expect(existsSync(join(home, ".dsh"))).toBe(false);
+  });
+
+  it.each([
+    ["opencode", ".opencode"],
+    ["dsh", ".dsh"],
+  ] as const)("installs %s skills below a project root", (host, directory) => {
+    const root = workspace();
+
+    const result = installSkills({ hosts: [host], projectPath: root });
+
+    expect(result.installed).toHaveLength(1);
+    expect(result.installed[0]?.host).toBe(host);
+    expect(result.installed[0]?.path).toBe(join(root, directory, "skills"));
+    expect(result.skipped).toEqual([]);
+    for (const skill of SKILLS) {
+      const target = join(root, directory, "skills", skill, "SKILL.md");
+      expect(existsSync(target), skill).toBe(true);
+      expect(lstatSync(target).isFile()).toBe(true);
+    }
+  });
+
   it("installs every packaged skill for a named host below a project root", () => {
     const root = workspace();
     const result = installSkills({ hosts: ["claude"], projectPath: root });
@@ -126,7 +259,7 @@ describe("skill installation", () => {
   it("defaults to every host for a project install", () => {
     const root = workspace();
     const result = installSkills({ projectPath: root });
-    expect(result.installed.map((entry) => entry.host).sort()).toEqual(["claude", "codex", "pi"]);
+    expect(result.installed.map((entry) => entry.host).sort()).toEqual(["claude", "codex", "dsh", "opencode", "pi"]);
   });
 
   it("refuses to install through a symlinked skill directory", () => {
@@ -186,6 +319,65 @@ describe("skill removal", () => {
       { host: "pi", path: join(root, ".agents", "skills"), skills: SKILLS },
     ]);
     for (const skill of SKILLS) expect(existsSync(join(root, ".agents", "skills", skill))).toBe(false);
+  });
+
+  it.each([
+    ["opencode", ".opencode"],
+    ["dsh", ".dsh"],
+  ] as const)("removes only owned %s skills from a project", (host, directory) => {
+    const root = workspace();
+    const owned = join(root, directory, "skills", "context-tree-custom");
+    mkdirSync(owned, { recursive: true });
+    const foreign = join(root, directory, "skills", "foreign");
+    mkdirSync(foreign);
+    writeFileSync(join(foreign, "SKILL.md"), "keep");
+
+    const result = uninstallSkills({ hosts: [host], projectPath: root });
+
+    expect(result.removed).toEqual([{ host, path: join(root, directory, "skills"), skills: ["context-tree-custom"] }]);
+    expect(result.skipped).toEqual([]);
+    expect(existsSync(owned)).toBe(false);
+    expect(readFileSync(join(foreign, "SKILL.md"), "utf8")).toBe("keep");
+  });
+
+  it.each([
+    { host: "opencode", env: "OPENCODE_CONFIG_DIR" },
+    { host: "dsh", env: "DSH_HOME" },
+  ] as const)("removes owned $host skills from an overridden home config root", ({ host, env }) => {
+    const home = realpathSync(workspace());
+    const configRoot = join(home, "custom-config");
+    const owned = join(configRoot, "skills", "context-tree-custom");
+    mkdirSync(owned, { recursive: true });
+    const foreign = join(configRoot, "skills", "foreign");
+    mkdirSync(foreign);
+    writeFileSync(join(foreign, "SKILL.md"), "keep");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("OPENCODE_CONFIG_DIR", "");
+    vi.stubEnv("DSH_HOME", "");
+    vi.stubEnv(env, configRoot);
+
+    const result = uninstallSkills({ hosts: [host] });
+
+    expect(result.removed).toEqual([{ host, path: join(configRoot, "skills"), skills: ["context-tree-custom"] }]);
+    expect(result.skipped).toEqual([]);
+    expect(existsSync(owned)).toBe(false);
+    expect(readFileSync(join(foreign, "SKILL.md"), "utf8")).toBe("keep");
+  });
+
+  it.each([
+    ["opencode", ".opencode"],
+    ["dsh", ".dsh"],
+  ] as const)("skips %s uninstall when the skills root is missing", (host, directory) => {
+    const root = workspace();
+    mkdirSync(join(root, directory));
+
+    const result = uninstallSkills({ hosts: [host], projectPath: root });
+
+    expect(result.removed).toEqual([]);
+    expect(result.skipped).toEqual([
+      { host, reason: `${join(root, directory, "skills")} does not exist; nothing to remove.` },
+    ]);
+    expect(existsSync(join(root, directory, "skills"))).toBe(false);
   });
 
   it("refuses to remove through a symlinked skills directory", () => {

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { branchSchema, projectConfigSchema, treeSourceSchema } from "../src/contracts/index.js";
+import {
+  branchSchema,
+  cleanupRunMetadataSchema,
+  cleanupScheduleSchema,
+  projectConfigSchema,
+  SCHEMA_VERSION,
+  skillHostSchema,
+  treeSourceSchema,
+} from "../src/contracts/index.js";
 import { isPathInside } from "../src/tree/path.js";
 
 describe("source contracts", () => {
@@ -46,5 +54,38 @@ describe("source contracts", () => {
       projectConfigSchema.safeParse({ schemaVersion: 3, trees: { "../bad": { kind: "directory", path: "docs" } } })
         .success,
     ).toBe(false);
+  });
+});
+
+describe("skill host contracts", () => {
+  it("accepts opencode and dsh as skill hosts while cleanup keeps its agent allowlist", () => {
+    const schedule = {
+      schemaVersion: SCHEMA_VERSION,
+      id: "a".repeat(64),
+      projectPath: "/tmp/project",
+      source: { kind: "directory", path: "docs" },
+      identity: "identity",
+      agent: "claude",
+      everyMinutes: 60,
+      nodePath: "/usr/bin/node",
+      cliPath: "/tmp/context-tree/dist/cli/index.mjs",
+      agentPath: "/usr/bin/claude",
+      searchPath: "/usr/bin",
+      publish: false,
+      enabled: true,
+    };
+    const metadata = {
+      runId: "00000000-0000-4000-8000-000000000000",
+      startedAt: 1,
+      agent: "claude",
+      truncated: false,
+    };
+    expect(cleanupScheduleSchema.safeParse(schedule).success).toBe(true);
+    expect(cleanupRunMetadataSchema.safeParse(metadata).success).toBe(true);
+    for (const agent of ["opencode", "dsh"] as const) {
+      expect(skillHostSchema.parse(agent)).toBe(agent);
+      expect(cleanupScheduleSchema.safeParse({ ...schedule, agent }).success).toBe(false);
+      expect(cleanupRunMetadataSchema.safeParse({ ...metadata, agent }).success).toBe(false);
+    }
   });
 });

@@ -28,7 +28,7 @@ Edit the Markdown yourself or ask your agent to update it. Check your changes wi
 
 ## Use with your agent
 
-The package includes skills for Claude Code, Codex, and Pi. Global installation adds them for detected hosts; restart your agent to pick them up.
+The package includes skills for Claude Code, Codex, Pi, OpenCode, and DeepSeek Harness (dsh). Global installation adds them for detected hosts; restart your agent to pick them up.
 
 Ask your agent:
 

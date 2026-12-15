@@ -14,20 +14,68 @@ import {
 import { readPackageVersion, resolvePackagedResource } from "./package.js";
 import { mkdirUnlessExists } from "./state.js";
 
-/** Home configuration paths detect hosts independently of their skills destinations. */
-const HOST_DIRECTORIES: Record<SkillHost, { config: readonly string[]; skills: string }> = {
-  claude: { config: [".claude"], skills: ".claude" },
-  codex: { config: [".codex"], skills: ".agents" },
-  pi: { config: [".pi", "agent"], skills: ".agents" },
-};
-
 /** Subdirectory below each skills destination. */
 const SKILLS_DIRECTORY = "skills";
+
+type HostLayout = {
+  config: readonly string[];
+  configEnv?: readonly string[];
+  homeSkills?: readonly string[];
+  projectSkills: readonly string[];
+};
+
+/** Home configuration paths detect hosts independently of their skills destinations. */
+const HOST_LAYOUTS: Record<SkillHost, HostLayout> = {
+  claude: {
+    config: [".claude"],
+    homeSkills: [".claude", SKILLS_DIRECTORY],
+    projectSkills: [".claude", SKILLS_DIRECTORY],
+  },
+  codex: {
+    config: [".codex"],
+    configEnv: ["CODEX_HOME"],
+    homeSkills: [".agents", SKILLS_DIRECTORY],
+    projectSkills: [".agents", SKILLS_DIRECTORY],
+  },
+  pi: {
+    config: [".pi", "agent"],
+    homeSkills: [".agents", SKILLS_DIRECTORY],
+    projectSkills: [".agents", SKILLS_DIRECTORY],
+  },
+  opencode: {
+    config: [".config", "opencode"],
+    configEnv: ["OPENCODE_CONFIG_DIR"],
+    projectSkills: [".opencode", SKILLS_DIRECTORY],
+  },
+  dsh: {
+    config: [".dsh"],
+    configEnv: ["DSH_HOME"],
+    projectSkills: [".dsh", SKILLS_DIRECTORY],
+  },
+};
 
 /** Only directories carrying this prefix are ever replaced or removed. */
 const OWNED_SKILL_PREFIX = "context-tree-";
 
 type SkillOptions = { hosts?: readonly SkillHost[]; projectPath?: string };
+
+function configOverride(host: SkillHost): string | undefined {
+  for (const name of HOST_LAYOUTS[host].configEnv ?? []) {
+    const value = process.env[name]?.trim();
+    if (value) return resolve(value);
+  }
+  return undefined;
+}
+
+function pathSegments(base: string, segments: readonly string[]): string[] {
+  const paths: string[] = [];
+  let current = base;
+  for (const segment of segments) {
+    current = resolve(current, segment);
+    paths.push(current);
+  }
+  return paths;
+}
 
 function realHome(): string {
   try {
@@ -49,6 +97,40 @@ function ensureRealDirectory(root: string, segments: readonly string[]): string 
     }
   }
   return current;
+}
+
+/** Resolve one host's config root for home detection, failing closed on missing or non-real paths. */
+function hostConfigRoot(host: SkillHost, root: string): { path: string } | { reason: string } {
+  const override = configOverride(host);
+  if (override !== undefined) {
+    const entry = lstatSync(override, { throwIfNoEntry: false });
+    if (entry === undefined) {
+      return { reason: `${override} does not exist; install ${host} first, then run context-tree skills install.` };
+    }
+    if (entry.isSymbolicLink() || !entry.isDirectory()) return { reason: `${override} is not a real directory.` };
+    return { path: override };
+  }
+
+  const configPaths = pathSegments(root, HOST_LAYOUTS[host].config);
+  const configRoot = configPaths[configPaths.length - 1];
+  if (configRoot === undefined) return { path: root };
+  for (const path of configPaths) {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (entry === undefined) {
+      return { reason: `${configRoot} does not exist; install ${host} first, then run context-tree skills install.` };
+    }
+    if (entry.isSymbolicLink() || !entry.isDirectory()) return { reason: `${path} is not a real directory.` };
+  }
+  return { path: configRoot };
+}
+
+function homeSkillsPaths(host: SkillHost, root: string): string[] {
+  const layout = HOST_LAYOUTS[host];
+  if (layout.homeSkills !== undefined) return pathSegments(root, layout.homeSkills);
+  const override = configOverride(host);
+  return override === undefined
+    ? pathSegments(root, [...layout.config, SKILLS_DIRECTORY])
+    : [override, ...pathSegments(override, [SKILLS_DIRECTORY])];
 }
 
 /** Copy a packaged skill tree, refusing to read or write through symlinks. Skills are never executable. */
@@ -79,39 +161,35 @@ function hostDestination(
   root: string,
   isProjectInstall: boolean,
 ): { destination: string } | { reason: string } {
-  const directories = HOST_DIRECTORIES[host];
-  if (!isProjectInstall) {
-    // Home installs only target hosts the user already has, so installing the CLI never
-    // creates a configuration directory for an agent that is not present.
-    let hostRoot = root;
-    const codexHome = host === "codex" ? process.env.CODEX_HOME?.trim() : undefined;
-    const configPaths = codexHome ? [resolve(codexHome)] : directories.config;
-    for (const segment of configPaths) {
-      hostRoot = resolve(hostRoot, segment);
-      const entry = lstatSync(hostRoot, { throwIfNoEntry: false });
-      if (entry === undefined) {
-        return { reason: `${hostRoot} does not exist; install ${host} first, then run context-tree skills install.` };
-      }
-      if (entry.isSymbolicLink() || !entry.isDirectory()) return { reason: `${hostRoot} is not a real directory.` };
-    }
-  }
-  return { destination: ensureRealDirectory(root, [directories.skills, SKILLS_DIRECTORY]) };
+  const layout = HOST_LAYOUTS[host];
+  if (isProjectInstall) return { destination: ensureRealDirectory(root, layout.projectSkills) };
+
+  // Home installs only target hosts the user already has, so installing the CLI never
+  // creates a configuration directory for an agent that is not present.
+  const config = hostConfigRoot(host, root);
+  if ("reason" in config) return config;
+  if (layout.homeSkills !== undefined) return { destination: ensureRealDirectory(root, layout.homeSkills) };
+  const override = configOverride(host);
+  const base = override ?? root;
+  const segments = override === undefined ? [...layout.config, SKILLS_DIRECTORY] : [SKILLS_DIRECTORY];
+  return { destination: ensureRealDirectory(base, segments) };
 }
 
 /** Resolve one host's existing skills root without creating or following anything. */
-function hostSkillsRoot(host: SkillHost, root: string): { destination: string } | { reason: string } {
-  const hostRoot = join(root, HOST_DIRECTORIES[host].skills);
-  const hostEntry = lstatSync(hostRoot, { throwIfNoEntry: false });
-  if (hostEntry === undefined) return { reason: `${hostRoot} does not exist; nothing to remove.` };
-  if (hostEntry.isSymbolicLink() || !hostEntry.isDirectory()) return { reason: `${hostRoot} is not a real directory.` };
-
-  const skillsRoot = join(hostRoot, SKILLS_DIRECTORY);
-  const skillsEntry = lstatSync(skillsRoot, { throwIfNoEntry: false });
-  if (skillsEntry === undefined) return { reason: `${skillsRoot} does not exist; nothing to remove.` };
-  if (skillsEntry.isSymbolicLink() || !skillsEntry.isDirectory()) {
-    return { reason: `${skillsRoot} is not a real directory.` };
+function hostSkillsRoot(
+  host: SkillHost,
+  root: string,
+  isProjectInstall: boolean,
+): { destination: string } | { reason: string } {
+  const paths = isProjectInstall ? pathSegments(root, HOST_LAYOUTS[host].projectSkills) : homeSkillsPaths(host, root);
+  let destination = root;
+  for (const path of paths) {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (entry === undefined) return { reason: `${path} does not exist; nothing to remove.` };
+    if (entry.isSymbolicLink() || !entry.isDirectory()) return { reason: `${path} is not a real directory.` };
+    destination = path;
   }
-  return { destination: skillsRoot };
+  return { destination };
 }
 
 /**
@@ -161,13 +239,14 @@ export function installSkills(options: SkillOptions = {}): InstallSkillsResult {
 /** Remove every skill owned by the `context-tree-` prefix from each requested host. */
 export function uninstallSkills(options: SkillOptions = {}): UninstallSkillsResult {
   const hosts = options.hosts === undefined || options.hosts.length === 0 ? SKILL_HOSTS : options.hosts;
-  const root = options.projectPath === undefined ? realHome() : resolve(options.projectPath);
+  const projectRoot = options.projectPath === undefined ? undefined : resolve(options.projectPath);
+  const root = projectRoot ?? realHome();
   const removed: SkillInstallation[] = [];
   const skipped: SkillInstallSkip[] = [];
   const removedByDestination = new Map<string, string[]>();
 
   for (const host of hosts) {
-    const resolved = hostSkillsRoot(host, root);
+    const resolved = hostSkillsRoot(host, root, projectRoot !== undefined);
     if ("reason" in resolved) {
       skipped.push({ host, reason: resolved.reason });
       continue;
