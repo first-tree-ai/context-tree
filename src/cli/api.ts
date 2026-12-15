@@ -213,7 +213,7 @@ export async function runContextTreeCli(argv: string[] = process.argv, io: CliIo
           ? "Install skills for detected hosts or an explicit project."
           : "Remove Context Tree skills from selected hosts or a project.",
       )
-      .option("--host <host>", "claude, codex, pi, or all", "all")
+      .option("--host <host>", "claude, codex, pi, opencode, dsh, or all", "all")
       .option("--project <path>", "project skill destination")
       .action((options: { host: string; project?: string }) => {
         const request = {

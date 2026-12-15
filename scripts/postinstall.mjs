@@ -50,7 +50,7 @@ const skipped = Array.isArray(payload?.skipped) ? payload.skipped : [];
 
 if (installed.length === 0) {
   process.stdout.write(
-    "Context Tree: no agent directory found. Install Claude Code, Codex, or Pi, then run `context-tree skills install`.\n",
+    "Context Tree: no agent directory found. Install Claude Code, Codex, Pi, OpenCode, or DeepSeek Harness, then run `context-tree skills install`.\n",
   );
   process.exit(0);
 }

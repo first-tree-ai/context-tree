@@ -125,9 +125,13 @@ export const updateNoticeSchema = z
 export type UpdateNotice = z.infer<typeof updateNoticeSchema>;
 const updateField = { update: updateNoticeSchema.optional() };
 
-export const SKILL_HOSTS = ["claude", "codex", "pi"] as const;
+export const SKILL_HOSTS = ["claude", "codex", "pi", "opencode", "dsh"] as const;
 export const skillHostSchema = z.enum(SKILL_HOSTS);
 export type SkillHost = z.infer<typeof skillHostSchema>;
+
+export const CLEANUP_AGENTS = ["claude", "codex", "pi"] as const;
+export const cleanupAgentSchema = z.enum(CLEANUP_AGENTS);
+export type CleanupAgent = z.infer<typeof cleanupAgentSchema>;
 
 export const skillInstallationSchema = z
   .object({
@@ -351,7 +355,7 @@ export const cleanupScheduleSchema = z
     projectPath: absoluteSingleLinePathSchema,
     source: treeSourceSchema,
     identity: z.string(),
-    agent: skillHostSchema,
+    agent: cleanupAgentSchema,
     model: z.string().min(1).optional(),
     everyMinutes: z.number().int().positive().max(525600),
     nodePath: absoluteSingleLinePathSchema,
@@ -398,7 +402,7 @@ export const cleanupRunMetadataSchema = z
   .object({
     runId: z.string().uuid(),
     startedAt: z.number().finite(),
-    agent: skillHostSchema,
+    agent: cleanupAgentSchema,
     model: z.string().optional(),
     truncated: z.boolean(),
     terminal: cleanupOutcomeSchema.optional(),
